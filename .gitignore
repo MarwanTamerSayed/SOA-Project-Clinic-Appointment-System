@@ -1,0 +1,21 @@
+# Python virtual environments
+venv/
+.venv/
+env/
+ENV/
+
+# Python cache / compiled files
+__pycache__/
+*.py[cod]
+*.egg-info/
+
+# IntelliJ / PyCharm
+.idea/
+*.iml
+
+# OS files
+Thumbs.db
+.DS_Store
+
+# Local environment secrets
+.env
