@@ -35,6 +35,7 @@
 <div class="nav">
     <strong><%= esc(Config.clinicName()) %></strong>
     <a href="index">Doctors</a>
+    <a href="status">System status</a>
     <a href="logout">Log out</a>
 </div>
 
@@ -67,12 +68,16 @@
     <tr>
         <th>Start time</th>
         <th>Status</th>
+        <th></th>
     </tr>
     <% for (JsonElement element : group.getValue()) {
            JsonObject slot = element.getAsJsonObject(); %>
     <tr>
         <td><%= esc(slot.get("start_time").getAsString()) %></td>
         <td><%= esc(slot.get("status").getAsString()) %></td>
+        <td><% if ("AVAILABLE".equals(slot.get("status").getAsString())) { %>
+            <a href="quote?doctor_id=<%= doctorId %>&amp;slot_id=<%= slot.get("slot_id").getAsInt() %>">Book</a>
+            <% } %></td>
     </tr>
     <% } %>
 </table>

@@ -45,7 +45,7 @@ label {
     margin-bottom: 10px;
 }
 
-input, select {
+input, select, textarea {
     padding: 6px;
     font-size: 1em;
     margin-top: 3px;

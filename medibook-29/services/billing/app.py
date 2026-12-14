@@ -137,7 +137,7 @@ def invoice_json(row):
 
 
 # ---------------------------------------------------------------------
-# The price rule
+# The price rule (section 5.3 of the assignment)
 # ---------------------------------------------------------------------
 def build_price(fee, completed_visits, plan_row):
     """fee -> the breakdown the patient pays. Everything is Decimal."""
@@ -256,7 +256,7 @@ def price_for(patient_id, doctor_id):
 
 
 # ---------------------------------------------------------------------
-# Health check
+# Health check (ground rule 4)
 # ---------------------------------------------------------------------
 @app.route("/health", methods=["GET"])
 def health():
