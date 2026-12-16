@@ -31,6 +31,8 @@
 <div class="nav">
     <strong><%= esc(Config.clinicName()) %></strong>
     <a href="index">Doctors</a>
+    <a href="my-appointments">My appointments</a>
+    <a href="doctor-dashboard">Doctor dashboard</a>
     <a href="status">System status</a>
     Logged in as <%= esc(patientName == null ? "" : patientName.toString()) %>
     <a href="logout">Log out</a>
