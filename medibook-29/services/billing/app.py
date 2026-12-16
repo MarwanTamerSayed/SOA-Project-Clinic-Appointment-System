@@ -59,6 +59,18 @@ def fetch_one(sql, params=()):
         conn.close()
 
 
+def run_update(sql, params=()):
+    """Run an UPDATE and commit. Returns the number of changed rows."""
+    conn = get_connection()
+    try:
+        cursor = conn.cursor()
+        cursor.execute(sql, params)
+        conn.commit()
+        return cursor.rowcount
+    finally:
+        conn.close()
+
+
 def insert_row(sql, params=()):
     """Run an INSERT and commit. Returns the new auto-increment id."""
     conn = get_connection()
@@ -367,6 +379,40 @@ def get_invoice(appointment_id):
             "Invoice for appointment %d not found" % appointment_id,
             404,
         )
+    return jsonify(invoice_json(row))
+
+
+# ---------------------------------------------------------------------
+# Cancel an invoice - step 3 of the cancel flow (section 6.2)
+# ---------------------------------------------------------------------
+@app.route(
+    "/api/billing/invoices/<int:appointment_id>/cancel", methods=["PUT"]
+)
+def cancel_invoice(appointment_id):
+    row = fetch_one(
+        "SELECT * FROM invoices WHERE appointment_id = %s", (appointment_id,)
+    )
+    if row is None:
+        return error_response(
+            "NOT_FOUND",
+            "Invoice for appointment %d not found" % appointment_id,
+            404,
+        )
+    if row["status"] != "ISSUED":
+        return error_response(
+            "INVALID_STATUS",
+            "Invoice for appointment %d is %s, only ISSUED invoices can "
+            "be cancelled" % (appointment_id, row["status"]),
+            409,
+        )
+
+    run_update(
+        "UPDATE invoices SET status = 'CANCELLED' WHERE appointment_id = %s",
+        (appointment_id,),
+    )
+    row = fetch_one(
+        "SELECT * FROM invoices WHERE appointment_id = %s", (appointment_id,)
+    )
     return jsonify(invoice_json(row))
 
 
