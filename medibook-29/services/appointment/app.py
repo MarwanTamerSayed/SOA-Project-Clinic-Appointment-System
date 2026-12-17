@@ -114,6 +114,29 @@ def json_body(response):
         return None
 
 
+def fetch_slot(slot_id):
+    """The slot from the Doctor & Schedule Service.
+
+    Returns (slot, None) on success, or (None, error_response) when the
+    service is down (503) or the slot does not exist (404).
+    """
+    response = call_get(SERVICE_URLS["doctor"] + "/api/slots/%d" % slot_id)
+    if response is None:
+        return None, error_response(
+            "SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503
+        )
+    if response.status_code == 404:
+        return None, error_response(
+            "NOT_FOUND", "Slot %d not found" % slot_id, 404
+        )
+    slot = json_body(response)
+    if response.status_code != 200 or slot is None:
+        return None, error_response(
+            "SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503
+        )
+    return slot, None
+
+
 def positive_int(data, key):
     """A positive integer, or None if it is missing / not a number."""
     value = data.get(key)
@@ -191,21 +214,118 @@ def get_appointment(appointment_id):
 @app.route("/api/appointments", methods=["GET"])
 def list_appointments():
     patient_id = request.args.get("patient_id")
-    if patient_id is None or not str(patient_id).strip():
-        return error_response(
-            "VALIDATION_ERROR", "patient_id is required", 400
+    doctor_id = request.args.get("doctor_id")
+    date = request.args.get("date")
+
+    # ---- that patient's appointments, newest first (Phase 2) ----
+    if patient_id is not None and str(patient_id).strip():
+        if not str(patient_id).strip().isdigit():
+            return error_response(
+                "VALIDATION_ERROR", "patient_id must be a positive integer", 400
+            )
+        rows = fetch_all(
+            "SELECT * FROM appointments WHERE patient_id = %s "
+            "ORDER BY appointment_id DESC",
+            (int(patient_id),),
         )
-    if not str(patient_id).strip().isdigit():
+        return jsonify([appointment_json(row) for row in rows])
+
+    # ---- F1: one doctor's appointments on one date ----
+    # The appointments table has no date column, so every appointment's
+    # slot is read from the Doctor & Schedule Service and the ones on
+    # that date are kept. Patient names come from the Patient Service.
+    if doctor_id is None or not str(doctor_id).strip():
         return error_response(
-            "VALIDATION_ERROR", "patient_id must be a positive integer", 400
+            "VALIDATION_ERROR", "patient_id or doctor_id is required", 400
+        )
+    if not str(doctor_id).strip().isdigit():
+        return error_response(
+            "VALIDATION_ERROR", "doctor_id must be a positive integer", 400
+        )
+    if date is None or not str(date).strip():
+        return error_response(
+            "VALIDATION_ERROR", "date is required", 400
+        )
+    date = str(date).strip()
+    try:
+        datetime.strptime(date, "%Y-%m-%d")
+    except ValueError:
+        return error_response(
+            "VALIDATION_ERROR", "date must be formatted YYYY-MM-DD", 400
+        )
+    doctor_id = int(doctor_id)
+
+    # the doctor must exist - this also proves the Doctor service is up
+    response = call_get(SERVICE_URLS["doctor"] + "/api/doctors/%d" % doctor_id)
+    if response is None:
+        return error_response(
+            "SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503
+        )
+    if response.status_code == 404:
+        return error_response(
+            "NOT_FOUND", "Doctor %d not found" % doctor_id, 404
+        )
+    if response.status_code != 200:
+        return error_response(
+            "SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503
         )
 
     rows = fetch_all(
-        "SELECT * FROM appointments WHERE patient_id = %s "
+        "SELECT * FROM appointments WHERE doctor_id = %s "
         "ORDER BY appointment_id DESC",
-        (int(patient_id),),
+        (doctor_id,),
     )
-    return jsonify([appointment_json(row) for row in rows])
+
+    names = {}
+    result = []
+    for row in rows:
+        response = call_get(
+            SERVICE_URLS["doctor"] + "/api/slots/%d" % row["slot_id"]
+        )
+        if response is None:
+            return error_response(
+                "SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503
+            )
+        if response.status_code == 404:
+            continue  # a slot we cannot load is a slot we cannot place
+        slot = json_body(response)
+        if response.status_code != 200 or slot is None:
+            return error_response(
+                "SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503
+            )
+        if slot.get("slot_date") != date:
+            continue
+
+        patient_id = row["patient_id"]
+        if patient_id not in names:
+            response = call_get(
+                SERVICE_URLS["patient"] + "/api/patients/%d" % patient_id
+            )
+            if response is None:
+                return error_response(
+                    "SERVICE_UNAVAILABLE", "Patient service is unavailable", 503
+                )
+            if response.status_code == 404:
+                names[patient_id] = None  # broken data, show no name
+            else:
+                patient = json_body(response)
+                if response.status_code != 200 or patient is None:
+                    return error_response(
+                        "SERVICE_UNAVAILABLE",
+                        "Patient service is unavailable",
+                        503,
+                    )
+                names[patient_id] = patient.get("name")
+
+        item = appointment_json(row)
+        item["slot_date"] = slot.get("slot_date")
+        item["start_time"] = slot.get("start_time")
+        item["patient_name"] = names[patient_id]
+        result.append(item)
+
+    # the day's appointments, earliest first
+    result.sort(key=lambda item: (item["start_time"] or "", item["appointment_id"]))
+    return jsonify(result)
 
 
 # ---------------------------------------------------------------------
@@ -377,6 +497,279 @@ def book():
         ),
         201,
     )
+
+
+# ---------------------------------------------------------------------
+# Cancel - section 6.2
+# ---------------------------------------------------------------------
+def load_confirmed(appointment_id):
+    """The appointment, or an error response (404 / 409 INVALID_STATUS)."""
+    row = fetch_one(
+        "SELECT * FROM appointments WHERE appointment_id = %s",
+        (appointment_id,),
+    )
+    if row is None:
+        return None, error_response(
+            "NOT_FOUND", "Appointment %d not found" % appointment_id, 404
+        )
+    if row["status"] != "CONFIRMED":
+        return None, error_response(
+            "INVALID_STATUS",
+            "Appointment %d is %s, only CONFIRMED appointments are allowed"
+            % (appointment_id, row["status"]),
+            409,
+        )
+    return row, None
+
+
+def set_status(appointment_id, new_status, expected="CONFIRMED"):
+    """Move the appointment to new_status, but only from expected, so two
+    requests cancelling the same appointment - only one of them wins.
+    Returns True when this call made the change."""
+    changed = run_update(
+        "UPDATE appointments SET status = %s WHERE appointment_id = %s "
+        "AND status = %s",
+        (new_status, appointment_id, expected),
+    )
+    return changed == 1
+
+
+def notify(appointment_id, kind):
+    """One message to the patient. Notification is never essential: the
+    flow succeeds even when the Notification Service is down."""
+    response = call_post(
+        SERVICE_URLS["notification"] + "/api/notifications/send",
+        {"appointment_id": appointment_id, "type": kind},
+    )
+    return (
+        "SENT"
+        if response is not None and response.status_code == 201
+        else "FAILED"
+    )
+
+
+@app.route("/api/appointments/<int:appointment_id>/cancel", methods=["PUT"])
+def cancel_appointment(appointment_id):
+    row, error = load_confirmed(appointment_id)
+    if error is not None:
+        return error
+
+    slot_id = row["slot_id"]
+
+    # 2. the appointment becomes CANCELLED
+    if not set_status(appointment_id, "CANCELLED"):
+        return error_response(
+            "INVALID_STATUS",
+            "Appointment %d is no longer CONFIRMED" % appointment_id,
+            409,
+        )
+
+    # 3. the slot goes back, so somebody else can book it. If the Doctor
+    #    service is down, the appointment becomes CONFIRMED again and we
+    #    answer with a clean 503 - nothing stays half cancelled.
+    response = call_put(
+        SERVICE_URLS["doctor"] + "/api/slots/%d/release" % slot_id
+    )
+    if response is None or response.status_code not in (200, 404, 409):
+        # 404/409 mean the slot is already free, anything else is the
+        # Doctor service failing
+        set_status(appointment_id, "CONFIRMED", "CANCELLED")
+        return error_response(
+            "SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503
+        )
+
+    # 4. the invoice is cancelled too. Billing down: put the slot and the
+    #    appointment back, then answer 503.
+    response = call_put(
+        SERVICE_URLS["billing"]
+        + "/api/billing/invoices/%d/cancel" % appointment_id
+    )
+    if response is None or response.status_code not in (200, 404, 409):
+        # 404 = no invoice, 409 = already cancelled: nothing to undo;
+        # anything else is the Billing service failing
+        call_put(SERVICE_URLS["doctor"] + "/api/slots/%d/reserve" % slot_id)
+        set_status(appointment_id, "CONFIRMED", "CANCELLED")
+        return error_response(
+            "SERVICE_UNAVAILABLE", "Billing service is unavailable", 503
+        )
+    # 404 (no invoice) / 409 (already cancelled): nothing left to undo
+
+    # 5. the message. If Notification is down the cancel still succeeds.
+    notification = notify(appointment_id, "CANCELLED")
+
+    # 6. the updated appointment
+    body = appointment_json(
+        fetch_one(
+            "SELECT * FROM appointments WHERE appointment_id = %s",
+            (appointment_id,),
+        )
+    )
+    body["notification"] = notification
+    return jsonify(body)
+
+
+# ---------------------------------------------------------------------
+# Complete a visit - section 6.3
+# ---------------------------------------------------------------------
+@app.route("/api/appointments/<int:appointment_id>/complete", methods=["PUT"])
+def complete_appointment(appointment_id):
+    row, error = load_confirmed(appointment_id)
+    if error is not None:
+        return error
+
+    patient_id = row["patient_id"]
+
+    # 2. the appointment becomes COMPLETED
+    if not set_status(appointment_id, "COMPLETED"):
+        return error_response(
+            "INVALID_STATUS",
+            "Appointment %d is no longer CONFIRMED" % appointment_id,
+            409,
+        )
+
+    # 3. one more completed visit - this is how the patient reaches the
+    #    loyalty discount. Patient down: the appointment goes back to
+    #    CONFIRMED and we answer 503.
+    response = call_put(
+        SERVICE_URLS["patient"] + "/api/patients/%d/visits" % patient_id
+    )
+    if response is None or response.status_code >= 500:
+        set_status(appointment_id, "CONFIRMED", "COMPLETED")
+        return error_response(
+            "SERVICE_UNAVAILABLE", "Patient service is unavailable", 503
+        )
+    if response.status_code == 404:
+        set_status(appointment_id, "CONFIRMED", "COMPLETED")
+        return error_response(
+            "NOT_FOUND", "Patient %d not found" % patient_id, 404
+        )
+    if response.status_code != 200 or json_body(response) is None:
+        set_status(appointment_id, "CONFIRMED", "COMPLETED")
+        return error_response(
+            "SERVICE_UNAVAILABLE", "Patient service is unavailable", 503
+        )
+
+    # 4. the message. If Notification is down the visit still completes.
+    notification = notify(appointment_id, "COMPLETED")
+
+    # 5. the updated appointment
+    body = appointment_json(
+        fetch_one(
+            "SELECT * FROM appointments WHERE appointment_id = %s",
+            (appointment_id,),
+        )
+    )
+    body["notification"] = notification
+    return jsonify(body)
+
+
+# ---------------------------------------------------------------------
+# Reschedule - F2 (section 5.6): same doctor, the invoice does not change
+# ---------------------------------------------------------------------
+@app.route(
+    "/api/appointments/<int:appointment_id>/reschedule", methods=["PUT"]
+)
+def reschedule_appointment(appointment_id):
+    data = request.get_json(silent=True) or {}
+    new_slot_id = positive_int(data, "new_slot_id")
+    if new_slot_id is None:
+        return error_response(
+            "VALIDATION_ERROR", "new_slot_id must be a positive integer", 400
+        )
+
+    row, error = load_confirmed(appointment_id)
+    if error is not None:
+        return error
+
+    old_slot_id = row["slot_id"]
+    if new_slot_id == old_slot_id:
+        return error_response(
+            "VALIDATION_ERROR",
+            "new_slot_id must be a different slot",
+            400,
+        )
+
+    # the new slot must exist and belong to the same doctor
+    slot, error = fetch_slot(new_slot_id)
+    if error is not None:
+        return error
+    if slot.get("doctor_id") != row["doctor_id"]:
+        return error_response(
+            "VALIDATION_ERROR",
+            "Slot %d does not belong to doctor %d"
+            % (new_slot_id, row["doctor_id"]),
+            400,
+        )
+
+    # 1. take the new slot first, so two patients racing for it - only
+    #    one wins (the same safe reserve as booking)
+    response = call_put(
+        SERVICE_URLS["doctor"] + "/api/slots/%d/reserve" % new_slot_id
+    )
+    if response is None:
+        return error_response(
+            "SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503
+        )
+    if response.status_code == 409:
+        return error_response(
+            "SLOT_NOT_AVAILABLE",
+            "Slot %d is already booked" % new_slot_id,
+            409,
+        )
+    if response.status_code == 404:
+        return error_response(
+            "NOT_FOUND", "Slot %d not found" % new_slot_id, 404
+        )
+    if response.status_code != 200:
+        return error_response(
+            "SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503
+        )
+
+    # 2. release the old slot. If that fails, the new slot goes back
+    #    (compensation) and the appointment keeps its old slot.
+    response = call_put(
+        SERVICE_URLS["doctor"] + "/api/slots/%d/release" % old_slot_id
+    )
+    if response is None or response.status_code not in (200, 404, 409):
+        call_put(SERVICE_URLS["doctor"] + "/api/slots/%d/release" % new_slot_id)
+        return error_response(
+            "SERVICE_UNAVAILABLE", "Doctor service is unavailable", 503
+        )
+
+    # 3. the appointment moves to the new slot
+    try:
+        run_update(
+            "UPDATE appointments SET slot_id = %s WHERE appointment_id = %s",
+            (new_slot_id, appointment_id),
+        )
+    except Exception:
+        # could not save: give the new slot back and keep the old one
+        call_put(SERVICE_URLS["doctor"] + "/api/slots/%d/release" % new_slot_id)
+        call_put(
+            SERVICE_URLS["doctor"] + "/api/slots/%d/reserve" % old_slot_id
+        )
+        return error_response(
+            "INTERNAL_ERROR", "Could not save the new slot", 500
+        )
+
+    # 4. the message. If Notification is down the move still succeeds.
+    notification = notify(appointment_id, "RESCHEDULED")
+
+    # 5. the updated appointment, with its new slot. The invoice does not
+    #    change: the doctor and the fee stay the same.
+    body = appointment_json(
+        fetch_one(
+            "SELECT * FROM appointments WHERE appointment_id = %s",
+            (appointment_id,),
+        )
+    )
+    body["slot"] = {
+        "slot_id": slot.get("slot_id"),
+        "slot_date": slot.get("slot_date"),
+        "start_time": slot.get("start_time"),
+    }
+    body["notification"] = notification
+    return jsonify(body)
 
 
 # ---------------------------------------------------------------------
