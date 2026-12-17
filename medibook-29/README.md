@@ -1,6 +1,6 @@
 # MediBook-29 - Clinic Appointment System
 
-Service-Oriented Architecture project (IS434) - **Phase 1 + Phase 2**.
+Service-Oriented Architecture project (IS434) - **Phase 1 + Phase 2 + Phase 3**.
 
 MediBook is a booking and billing system for a private clinic. The system is one
 Java JSP web application (the user interface and the API gateway) and five Python
@@ -23,15 +23,22 @@ If the team number ever changes, these are the only places to edit.
 
 | Member | University ID | Owns |
 |---|---|---|
-| | | Doctor & Schedule Service (5002) |
-| | | Patient Service (5004) |
-| | | Billing Service (5003) |
-| | | Appointment Service (5001) |
-| | | Notification Service (5005) |
-| | | JSP web application (8080) |
+| Member 1 | | Appointment Service (5001) |
+| Member 2 | | Billing Service (5003), Notification Service (5005) |
+| Member 3 | | Doctor & Schedule Service (5002), Patient Service (5004) |
+| Member 4 | | JSP web application (8080) |
 
 Every student pushes their own commits to this repository; the commit history
 shows who built what.
+
+### Phase 3 work split - every changed file assigned to one member
+
+| Member | Phase 3 files changed | What they built |
+|---|---|---|
+| Member 1 | `services/appointment/app.py` | cancel + complete flows with compensation and 503 (section 6), F1 `GET /api/appointments?doctor_id&date` enrichment, F2 reschedule endpoint |
+| Member 2 | `services/billing/app.py`<br>`postman/medibook-29.postman_collection.json` | `PUT /api/billing/invoices/{id}/cancel` (404/409 -> CANCELLED), 27 new Phase 3 Postman requests (95 total) |
+| Member 3 | `webapp/src/main/java/medibook/MyAppointmentsServlet.java`<br>`webapp/src/main/java/medibook/CancelServlet.java`<br>`webapp/src/main/webapp/my-appointments.jsp` | My appointments page (Patient `.../appointments` + slot/doctor enrichment) and the Cancel button |
+| Member 4 | `webapp/src/main/java/medibook/DoctorDashboardServlet.java`<br>`webapp/src/main/java/medibook/RescheduleServlet.java`<br>`webapp/src/main/webapp/doctor.jsp`<br>`webapp/src/main/webapp/reschedule.jsp`<br>`webapp/src/main/webapp/index.jsp`<br>`README.md` | F1 doctor dashboard, F2 reschedule page, nav links, README + demo script |
 
 ## Repository structure
 
@@ -66,8 +73,12 @@ medibook-29/
 | **Appointment book + GET** (`POST /book`, `GET /appointments...`) | done - Phase 2 |
 | **Notification** (`POST /send`, `GET /notifications`) + console EMAIL/SMS | done - Phase 2 |
 | JSP - **book**, **confirmation** pages | done - Phase 2 |
-| Postman collection - Phase 1 and Phase 2 requests | done - Phase 2 |
-| cancel / complete, compensation, my-appointments, F1, F2 | Phase 3 |
+| **cancel + complete** with compensation and 503 (section 6) | done - Phase 3 |
+| **F1** doctor dashboard (`GET /api/appointments?doctor_id&date`) | done - Phase 3 |
+| **F2 reschedule** (bonus) + billing invoice cancel | done - Phase 3 |
+| JSP - **my-appointments**, **doctor dashboard**, **reschedule**, **error** pages | done - Phase 3 |
+| Patient `GET /api/patients/{id}/appointments` | done - Phase 3 |
+| Postman collection - Phase 1, 2 and 3 requests | done - Phase 3 |
 
 ### Endpoints available now
 
@@ -92,7 +103,7 @@ medibook-29/
 | POST | `/api/patients/login` | 400, 401 `INVALID_CREDENTIALS` |
 | GET | `/api/patients/{id}` | 404 |
 | PUT | `/api/patients/{id}/visits` | 404 |
-| GET | `/api/patients/{id}/appointments` | 404, 503 (answered from Phase 2 on) |
+| GET | `/api/patients/{id}/appointments` | 404 patient, 503 if the Appointment Service is down |
 
 **Billing (http://localhost:5003)**
 
@@ -103,6 +114,7 @@ medibook-29/
 | POST | `/api/billing/quote` | 400 `VALIDATION_ERROR`, 404 patient/doctor, 503 |
 | POST | `/api/billing/invoices` | 400, 404, 409 `INVOICE_EXISTS`, 503 |
 | GET | `/api/billing/invoices/{appointment_id}` | 404 |
+| PUT | `/api/billing/invoices/{appointment_id}/cancel` | 404, 409 `INVALID_STATUS` |
 
 **Appointment (http://localhost:5001)**
 
@@ -111,7 +123,11 @@ medibook-29/
 | GET | `/health` | - |
 | GET | `/api/appointments/{appointment_id}` | 404 |
 | GET | `/api/appointments?patient_id=3` | 400 missing/bad `patient_id` |
+| GET | `/api/appointments?doctor_id=1&date=2026-12-27` (F1) | 400, 404 doctor, 503 |
 | POST | `/api/appointments/book` | 400, 404, 409 `SLOT_NOT_AVAILABLE`, 503 |
+| PUT | `/api/appointments/{id}/cancel` | 404, 409 `INVALID_STATUS`, 503 |
+| PUT | `/api/appointments/{id}/complete` | 404, 409 `INVALID_STATUS`, 503 |
+| PUT | `/api/appointments/{id}/reschedule` (F2) | 400, 404, 409, 503 |
 
 **Notification (http://localhost:5005)**
 
@@ -170,6 +186,112 @@ exactly 2 rows into `notification_log`.
 | `book` (POST) | calls `POST /api/appointments/book` |
 | `confirmation` | appointment number, doctor, room, date, time, total, EMAIL/SMS note |
 | `status` | `HealthServlet` - checks all five `/health` endpoints |
+
+---
+
+## Phase 3 - cancel, complete, F1 doctor dashboard and F2 reschedule
+
+### Cancel (`PUT /api/appointments/{id}/cancel`, section 6.2)
+
+Runs in this order:
+
+1. validate and load the appointment - 404 if it does not exist, 409
+   `INVALID_STATUS` unless it is `CONFIRMED` (a guarded
+   `UPDATE ... WHERE status='CONFIRMED'`, so two cancels racing each other
+   only let one through),
+2. the appointment becomes `CANCELLED`,
+3. release the slot - it goes back to `AVAILABLE`, so another patient can
+   book it,
+4. cancel the invoice (`PUT /api/billing/invoices/{id}/cancel`,
+   `ISSUED -> CANCELLED`),
+5. notify the patient (`CANCELLED`). Notification is **not** essential: if it
+   is down the cancel still succeeds and the answer says
+   `"notification": "FAILED"`,
+6. answer `200` with the updated appointment.
+
+**Compensation** - a failure never leaves the system half cancelled:
+
+| What fails | What happens | Answer |
+|---|---|---|
+| Doctor service down at step 3 | appointment back to `CONFIRMED` | 503 |
+| Billing service down at step 4 | slot re-reserved, appointment back to `CONFIRMED` | 503 |
+| Notification down at step 5 | nothing to undo, the cancel stands | 200, `FAILED` |
+| Billing says 404 (no invoice) / 409 (already cancelled) | nothing to undo, flow continues | 200 |
+
+### Complete (`PUT /api/appointments/{id}/complete`, section 6.3)
+
+1. same load + status guard as cancel (404 / 409 `INVALID_STATUS`),
+2. the appointment becomes `COMPLETED`,
+3. Patient Service adds 1 to `completed_visits` - this is how the patient
+   reaches the loyalty discount. Patient down: the appointment goes back to
+   `CONFIRMED` and the caller gets 503,
+4. notify the patient (`COMPLETED`, tolerated like above),
+5. answer `200` with the updated appointment.
+
+### F1 - doctor dashboard (`GET /api/appointments?doctor_id=1&date=2026-12-27`)
+
+The appointments table has no date column, so the Appointment Service:
+
+1. validates `doctor_id` and `date` (400 if one is missing or malformed),
+2. checks the doctor exists through the Doctor Service (404 / 503),
+3. for each appointment of that doctor, reads its slot from the Doctor
+   Service and keeps the ones on `date` (a slot that 404s is skipped, the
+   Doctor service being down is 503),
+4. adds `patient_name` from the Patient Service (cached per patient; Patient
+   down is 503),
+5. answers the list enriched with `slot_date`, `start_time`, `patient_name`,
+   sorted by `start_time`.
+
+`patient_id` and `doctor_id` are mutually exclusive on this endpoint; giving
+neither is 400 `patient_id or doctor_id is required`.
+
+### F2 - reschedule (`PUT /api/appointments/{id}/reschedule`, bonus)
+
+Same doctor only, invoice unchanged (the doctor and the fee do not move):
+
+1. validate `new_slot_id` (400) and load the appointment (404 / 409),
+2. the new slot must exist and belong to the same doctor (404 / 400),
+3. **reserve the new slot first** - the same race-safe reserve as booking, so
+   two patients moving to the same slot only win one (409),
+4. release the old slot (if that fails: the new slot is released again -
+   compensation - and the appointment keeps its old slot, 503),
+5. update `slot_id` (if the DB fails: new slot released, old slot reserved
+   again, 500),
+6. notify the patient (`RESCHEDULED`, tolerated),
+7. answer `200` with the appointment, its new `slot` and
+   `"notification": "SENT"`.
+
+### JSP pages added in Phase 3
+
+| Page | Servlet | Service call |
+|---|---|---|
+| `my-appointments.jsp` | `MyAppointmentsServlet` | Patient `.../appointments` + Doctor slots/doctors for the dates and names |
+| Cancel button on that page | `CancelServlet` | Appointment `PUT .../cancel` |
+| `reschedule.jsp` (F2) | `RescheduleServlet` | Appointment `GET/PUT .../reschedule` + Doctor free slots |
+| `doctor.jsp` (F1) | `DoctorDashboardServlet` | Appointment `GET /api/appointments?doctor_id&date`, `PUT .../complete` |
+| `error.jsp` | `Web.showError` | shows the service's `error.message` and status code |
+
+Every page except `login.jsp` and `register.jsp` redirects to the login page
+when there is no session. 4xx/5xx answers go to `error.jsp` with the service's
+message; when a service is unreachable the page shows *"This service is
+temporarily unavailable, please try again"* (never a Java stack trace, never
+raw JSON).
+
+### Live demo script (5 minutes, everything on one laptop)
+
+1. `status.jsp` - "5 of 5 services are running."
+2. Register a patient, log in, book a slot (quote 649.00 EGP for Dr Mona).
+3. **My appointments** - press **Cancel**: the row turns `CANCELLED`, the
+   buttons disappear, and the same slot is bookable again.
+4. Book it again, press **Reschedule**, move it to another date/time of the
+   same doctor: the invoice total does not change.
+5. **Doctor dashboard** (F1) - pick that doctor and date: the appointment
+   shows with the patient's name; press **Mark completed** -> `COMPLETED`
+   (+1 completed visit for the loyalty discount).
+6. Stop one service (e.g. Doctor), open a page -> `error.jsp` with the
+   "temporarily unavailable" message; restart it, refresh -> everything works.
+7. `POST /api/notifications/send` or any cancel/complete -> the EMAIL/SMS
+   blocks on the Notification console and 2 rows in `notification_log`.
 
 ---
 
@@ -249,19 +371,22 @@ Eclipse and running it on Tomcat 10 works too - the IDE must use a JDK 11+.)
 Then: register -> log in -> browse the doctors -> filter by specialty -> open
 the free slots of a doctor -> press **Book** -> check the price breakdown ->
 give a reason -> **Confirm and book** -> the confirmation page with the
-appointment number and the amount due. Every page except register and login
-redirects to the login page when there is no session, and every 4xx/5xx answer
-from a service is shown on `error.jsp` with the service's message instead of a
-Java stack trace.
+appointment number and the amount due -> **My appointments** to cancel or
+reschedule it -> **Doctor dashboard** to complete it. Every page except
+register and login redirects to the login page when there is no session, and
+every 4xx/5xx answer from a service is shown on `error.jsp` with the
+service's message instead of a Java stack trace.
 
 ### 5. Postman
 
-Import `postman/medibook-29.postman_collection.json` (68 requests, Phase 1 and
-Phase 2, error cases included). Requests inside a folder run top to bottom:
-the duplicate reserve, the duplicate email, the duplicate invoice and the
+Import `postman/medibook-29.postman_collection.json` (95 requests, Phase 1, 2
+and 3, error cases included). Requests inside a folder run top to bottom: the
+duplicate reserve, the duplicate email, the duplicate invoice and the
 "same slot again" tests depend on the requests above them. Before the
 `Book` request, pick a free slot with
-`GET {{doctor}}/api/doctors/1/slots` and put its `slot_id` in the body.
+`GET {{doctor}}/api/doctors/1/slots` and put its `slot_id` in the body; the
+cancel/complete/reschedule requests need an `appointment_id` of a `CONFIRMED`
+appointment (book one first and adjust the id in the URL).
 
 ---
 

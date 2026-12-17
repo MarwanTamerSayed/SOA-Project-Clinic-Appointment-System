@@ -1,7 +1,7 @@
 {
  "info": {
-  "name": "MediBook-29 - Phase 1 & 2",
-  "description": "One request per Phase 1 and Phase 2 endpoint, error cases included. Run the five services first (ports 5001 to 5005). Requests inside a folder run top to bottom: the reserve tests, the duplicate email test, the invoice tests and the book tests depend on the requests above them. Phase 2: Billing quote + invoices, Appointment book + GET, Notification send + GET.",
+  "name": "MediBook-29 - Phase 1, 2 & 3",
+  "description": "One request per endpoint of Phase 1, 2 and 3, error cases included. Run the five services first (ports 5001 to 5005). Requests inside a folder run top to bottom and depend on the requests above them. Phase 3: cancel + complete (section 6), compensation and 503, F1 doctor dashboard (GET /api/appointments?doctor_id&date), F2 reschedule, billing invoice cancel and Patient .../appointments.",
   "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
  },
  "item": [
@@ -894,7 +894,7 @@
      }
     },
     {
-     "name": "Appointments of a patient (404 until Phase 3)",
+     "name": "Appointments of a patient (200 from Phase 3 on)",
      "request": {
       "method": "GET",
       "header": [],
@@ -911,7 +911,7 @@
         "appointments"
        ]
       },
-      "description": "The Appointment Service exposes GET /api/appointments from Phase 2 on, so in Phase 1 this is answered with 404 NOT_FOUND. When the Appointment Service is stopped the answer is 503 SERVICE_UNAVAILABLE."
+      "description": "Phase 3 answers 200 with the patient's appointments (newest first). Before Phase 3 (Phase 1 only) this was 404 NOT_FOUND; with the Appointment Service stopped it is 503 SERVICE_UNAVAILABLE."
      }
     },
     {
@@ -1765,6 +1765,781 @@
        ]
       },
       "description": "The 2 log rows of every booking of that patient, newest first."
+     }
+    }
+   ]
+  },
+  {
+   "name": "Phase 3 - cancel, complete, F1 & F2 (bonus)",
+   "item": [
+    {
+     "name": "Cancel a CONFIRMED appointment (200)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/1/cancel",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "1",
+        "cancel"
+       ]
+      },
+      "description": "Section 6.2: status CANCELLED, the slot goes back to AVAILABLE, the invoice is CANCELLED, the patient is notified (CANCELLED). Returns the updated appointment with \"notification\": \"SENT\". Book an appointment first and adjust the id. If the Doctor or Billing Service is stopped the answer is 503 SERVICE_UNAVAILABLE and the appointment is put back to CONFIRMED (compensation)."
+     }
+    },
+    {
+     "name": "Cancel the same appointment again (409 INVALID_STATUS)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/1/cancel",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "1",
+        "cancel"
+       ]
+      },
+      "description": "Only CONFIRMED appointments can be cancelled."
+     }
+    },
+    {
+     "name": "Cancel an appointment that does not exist (404 NOT_FOUND)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/99999/cancel",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "99999",
+        "cancel"
+       ]
+      }
+     }
+    },
+    {
+     "name": "Complete a CONFIRMED appointment (200)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/2/complete",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "2",
+        "complete"
+       ]
+      },
+      "description": "Section 6.3: status COMPLETED, Patient adds 1 to completed_visits (the loyalty discount), the patient is notified (COMPLETED). If the Patient or Notification Service is stopped the answer is 503 and the appointment goes back to CONFIRMED."
+     }
+    },
+    {
+     "name": "Complete the same appointment again (409 INVALID_STATUS)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/2/complete",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "2",
+        "complete"
+       ]
+      }
+     }
+    },
+    {
+     "name": "Cancel a COMPLETED appointment (409 INVALID_STATUS)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/2/cancel",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "2",
+        "cancel"
+       ]
+      }
+     }
+    },
+    {
+     "name": "Complete an appointment that does not exist (404 NOT_FOUND)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/99999/complete",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "99999",
+        "complete"
+       ]
+      }
+     }
+    },
+    {
+     "name": "F1 - one doctor's appointments on one date (200)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{appointment}}/api/appointments?doctor_id=1&date=2026-12-27",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments"
+       ],
+       "query": [
+        {
+         "key": "doctor_id",
+         "value": "1"
+        },
+        {
+         "key": "date",
+         "value": "2026-12-27"
+        }
+       ]
+      },
+      "description": "The doctor dashboard (section 5.6, F1). The appointments table has no date, so every slot is read from the Doctor & Schedule Service and the patient names from the Patient Service. Each item is enriched with slot_date, start_time and patient_name, sorted by start_time. Empty list [] for a day with no appointment."
+     }
+    },
+    {
+     "name": "F1 - no parameters (400 VALIDATION_ERROR)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{appointment}}/api/appointments",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments"
+       ]
+      },
+      "description": "patient_id or doctor_id is required."
+     }
+    },
+    {
+     "name": "F1 - doctor_id without date (400 VALIDATION_ERROR)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{appointment}}/api/appointments?doctor_id=1",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments"
+       ],
+       "query": [
+        {
+         "key": "doctor_id",
+         "value": "1"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "name": "F1 - date not formatted YYYY-MM-DD (400 VALIDATION_ERROR)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{appointment}}/api/appointments?doctor_id=1&date=27-12-2026",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments"
+       ],
+       "query": [
+        {
+         "key": "doctor_id",
+         "value": "1"
+        },
+        {
+         "key": "date",
+         "value": "27-12-2026"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "name": "F1 - a doctor that does not exist (404 NOT_FOUND)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{appointment}}/api/appointments?doctor_id=99999&date=2026-12-27",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments"
+       ],
+       "query": [
+        {
+         "key": "doctor_id",
+         "value": "99999"
+        },
+        {
+         "key": "date",
+         "value": "2026-12-27"
+        }
+       ]
+      }
+     }
+    },
+    {
+     "name": "F1 - Doctor Service stopped (503 SERVICE_UNAVAILABLE)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{appointment}}/api/appointments?doctor_id=1&date=2026-12-27",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments"
+       ],
+       "query": [
+        {
+         "key": "doctor_id",
+         "value": "1"
+        },
+        {
+         "key": "date",
+         "value": "2026-12-27"
+        }
+       ]
+      },
+      "description": "Stop the Doctor & Schedule Service first to see 503."
+     }
+    },
+    {
+     "name": "F2 - reschedule to another slot of the same doctor (200)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/3/reschedule",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "3",
+        "reschedule"
+       ]
+      },
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"new_slot_id\": 3\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "description": "Bonus feature, section 5.6 F2. Reserves the new slot first, releases the old one, updates slot_id and notifies the patient (RESCHEDULED). Same doctor only, the invoice does not change. new_slot_id must be a free slot of that doctor - GET {{doctor}}/api/doctors/1/slots."
+     }
+    },
+    {
+     "name": "F2 - reschedule without new_slot_id (400 VALIDATION_ERROR)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/3/reschedule",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "3",
+        "reschedule"
+       ]
+      },
+      "body": {
+       "mode": "raw",
+       "raw": "{}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "F2 - reschedule to a slot of another doctor (400 VALIDATION_ERROR)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/3/reschedule",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "3",
+        "reschedule"
+       ]
+      },
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"new_slot_id\": 5\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "description": "The new slot must belong to the same doctor. Use a free slot of doctor 2+."
+     }
+    },
+    {
+     "name": "F2 - reschedule an appointment that does not exist (404 NOT_FOUND)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/99999/reschedule",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "99999",
+        "reschedule"
+       ]
+      },
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"new_slot_id\": 3\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "F2 - reschedule to a slot that does not exist (404 NOT_FOUND)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/3/reschedule",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "3",
+        "reschedule"
+       ]
+      },
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"new_slot_id\": 99999\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "F2 - reschedule onto a slot somebody else holds (409 SLOT_NOT_AVAILABLE)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/3/reschedule",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "3",
+        "reschedule"
+       ]
+      },
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"new_slot_id\": 4\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "description": "The new slot is reserved first, so only one patient wins."
+     }
+    },
+    {
+     "name": "F2 - reschedule a CANCELLED appointment (409 INVALID_STATUS)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/1/reschedule",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "1",
+        "reschedule"
+       ]
+      },
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"new_slot_id\": 3\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      }
+     }
+    },
+    {
+     "name": "F2 - Doctor Service stopped (503 SERVICE_UNAVAILABLE)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{appointment}}/api/appointments/3/reschedule",
+       "host": [
+        "{{appointment}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "appointments",
+        "3",
+        "reschedule"
+       ]
+      },
+      "body": {
+       "mode": "raw",
+       "raw": "{\n  \"new_slot_id\": 3\n}",
+       "options": {
+        "raw": {
+         "language": "json"
+        }
+       }
+      },
+      "description": "Stop the Doctor & Schedule Service first to see 503. The appointment keeps its old slot (compensation): nothing is half moved."
+     }
+    },
+    {
+     "name": "Cancel an invoice (200, becomes CANCELLED)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{billing}}/api/billing/invoices/1/cancel",
+       "host": [
+        "{{billing}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "billing",
+        "invoices",
+        "1",
+        "cancel"
+       ]
+      },
+      "description": "Step 3 of the cancel flow (section 6.2). ISSUED -> CANCELLED. The Appointment Service calls this during PUT .../cancel."
+     }
+    },
+    {
+     "name": "Cancel an invoice that is already cancelled (409 INVALID_STATUS)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{billing}}/api/billing/invoices/1/cancel",
+       "host": [
+        "{{billing}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "billing",
+        "invoices",
+        "1",
+        "cancel"
+       ]
+      }
+     }
+    },
+    {
+     "name": "Cancel an invoice that does not exist (404 NOT_FOUND)",
+     "request": {
+      "method": "PUT",
+      "header": [
+       {
+        "key": "Content-Type",
+        "value": "application/json",
+        "type": "text"
+       }
+      ],
+      "url": {
+       "raw": "{{billing}}/api/billing/invoices/99999/cancel",
+       "host": [
+        "{{billing}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "billing",
+        "invoices",
+        "99999",
+        "cancel"
+       ]
+      }
+     }
+    },
+    {
+     "name": "Appointments of a patient (200)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{patient}}/api/patients/3/appointments",
+       "host": [
+        "{{patient}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "patients",
+        "3",
+        "appointments"
+       ]
+      },
+      "description": "Phase 3: the Patient Service asks the Appointment Service for the patient's appointments (newest first) - it never reads the appointments table itself. Empty list [] when the patient never booked."
+     }
+    },
+    {
+     "name": "Appointments of a patient that does not exist (404 NOT_FOUND)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{patient}}/api/patients/99999/appointments",
+       "host": [
+        "{{patient}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "patients",
+        "99999",
+        "appointments"
+       ]
+      }
+     }
+    },
+    {
+     "name": "Appointments of a patient - Appointment Service stopped (503 SERVICE_UNAVAILABLE)",
+     "request": {
+      "method": "GET",
+      "header": [],
+      "url": {
+       "raw": "{{patient}}/api/patients/3/appointments",
+       "host": [
+        "{{patient}"
+       ],
+       "path": [
+        "}",
+        "api",
+        "patients",
+        "3",
+        "appointments"
+       ]
+      },
+      "description": "Stop the Appointment Service first to see 503."
      }
     }
    ]
